@@ -45,6 +45,7 @@ p{position:absolute;left:16px;right:16px;bottom:max(20px,env(safe-area-inset-bot
 <button id="t" type="button" role="switch" aria-checked="false" aria-label="Tmavý režim"></button>
 <button id="snd" type="button" aria-pressed="true" aria-label="Zvuk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"/><path class="off" d="m16 9.5 5 5m0-5-5 5"/></svg></button>
 
+<script src="zvuky.js" defer></script>
 <script id="common" type="x-shader">#version 300 es
 precision highp float;
 precision highp sampler2D;
@@ -230,22 +231,42 @@ function fit(){
     Object.assign(s.style,{fontSize:fs+'px',lineHeight:lh+'px',top:base-(lh+A-D)/2+'px',transform:'translateX(-50%)'});
   }
 }
-/* ---------- zvuk: vše se počítá, žádné nahrávky ---------- */
-const snd=$('#snd');let ac=null,master,noiseBuf,bed,soundOn=true;
+/* ---------- zvuk: skutečné nahrávky ze zvuky.js ---------- */
+const snd=$('#snd');let ac=null,master,bed=null,soundOn=true,sounds=null,lastSplash=-1;
 try{soundOn=localStorage.getItem('zvuk')!=='off'}catch{}
 snd.setAttribute('aria-pressed',soundOn);
+// dekóduje se předem, aby první kliknutí hrálo hned
+addEventListener('load',async()=>{
+  const AO=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!AO||!window.ZVUKY)return;
+  const off=new AO(1,1,44100),dec=k=>new Promise((ok,no)=>off.decodeAudioData(Uint8Array.from(atob(ZVUKY[k]),c=>c.charCodeAt(0)).buffer,ok,no));
+  try{
+    const [rain,splash,drops]=await Promise.all(['rain','splash','drops'].map(dec));
+    const cells=(b,len)=>{ // začátky jednotlivých zvuků v pásu
+      const a=b.getChannelData(0),n=Math.round(len*b.sampleRate),r=[];
+      for(let c=0;c<Math.round(b.duration/len);c++){let i=c*n;while(i<Math.min((c+1)*n,a.length)&&Math.abs(a[i])<.03)i++;if(i<(c+1)*n&&i<a.length)r.push(Math.max(0,i/b.sampleRate-.004))}
+      return{b,at:r};
+    };
+    // déšť: konec se prolne do začátku, smyčka pak nelupne
+    const a=rain.getChannelData(0),sr=rain.sampleRate,cut=Math.round(sr*.1),x=Math.round(sr*2),n=a.length-2*cut-x;
+    const loop=off.createBuffer(1,n,sr),o=loop.getChannelData(0);
+    for(let i=0;i<n;i++)o[i]=i<x?a[cut+i]*Math.sqrt(i/x)+a[cut+n+i]*Math.sqrt(1-i/x):a[cut+i];
+    sounds={rain:loop,splash:cells(splash,3),drops:cells(drops,.5)};
+    startBed();
+  }catch(e){console.warn('Zvuk se nepodařilo načíst',e)}
+});
+function startBed(){
+  if(!ac||!sounds||bed)return;
+  const n=ac.createBufferSource();n.buffer=sounds.rain;n.loop=true;
+  bed=ac.createGain();bed.gain.value=0;n.connect(bed).connect(master);n.start();
+}
 function wake(){ // prohlížeč dovolí zvuk až po prvním kliknutí nebo klávese
   if(!soundOn)return;
   if(!ac){
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
-    ac=new AC();master=ac.createGain();master.gain.value=.8;
-    const comp=ac.createDynamicsCompressor();master.connect(comp).connect(ac.destination);
-    noiseBuf=ac.createBuffer(1,ac.sampleRate*3,ac.sampleRate);
-    const a=noiseBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
-    const n=ac.createBufferSource(),lo=ac.createBiquadFilter(),hi=ac.createBiquadFilter();
-    n.buffer=noiseBuf;n.loop=true;lo.type='lowpass';lo.frequency.value=2600;hi.type='highpass';hi.frequency.value=500;
-    bed=ac.createGain();bed.gain.value=0;n.connect(lo).connect(hi).connect(bed).connect(master);n.start();
+    ac=new AC();master=ac.createGain();master.gain.value=.9;
+    master.connect(ac.createDynamicsCompressor()).connect(ac.destination);
   }
+  startBed();
   if(ac.state!=='running')ac.resume().catch(()=>{});
 }
 for(const e of ['pointerdown','pointerup','click','keydown'])addEventListener(e,wake,true);
@@ -253,29 +274,24 @@ document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspe
 snd.addEventListener('click',()=>{
   soundOn=!soundOn;snd.setAttribute('aria-pressed',soundOn);
   try{localStorage.setItem('zvuk',soundOn?'on':'off')}catch{}
-  if(soundOn){wake();plop(.3,.5)}else ac?.suspend();
+  if(soundOn){wake();plop(.4,.5)}else ac?.suspend();
 });
-function plop(vol,size,delay=0,pan=0){ // size 0 = malá kapka, 1 = velká
-  if(!ac||!soundOn)return;
-  const t=ac.currentTime+delay+.005,o=ac.createOscillator(),g=ac.createGain(),f=(1250-size*900)*(.85+Math.random()*.3),d=.07+size*.13;
-  o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*(1.7+Math.random()*.7),t+d);
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+d*1.5);
-  let out=o.connect(g);if(ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pan));out=out.connect(p)}
-  out.connect(master);o.start(t);o.stop(t+d*1.6);
+function play(set,i,len,vol,rate,delay,pan){
+  const t=ac.currentTime+delay,n=ac.createBufferSource(),g=ac.createGain();
+  n.buffer=set.b;n.playbackRate.value=rate;g.gain.value=vol;
+  let out=n.connect(g);if(ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pan));out=out.connect(p)}
+  out.connect(master);n.start(t,set.at[i],len);
+}
+function plop(vol,size,delay=0,pan=0){ // size 0 = malá kapka, 1 = velká (hlubší)
+  if(!ac||!soundOn||!sounds)return;
+  const s=sounds.drops;play(s,Math.random()*s.at.length|0,.25,vol,(1.45-size*.7)*(.92+Math.random()*.16),delay,pan);
 }
 function splash(){
-  if(!ac||!soundOn)return;
-  const t=ac.currentTime+.005;
-  for(const [type,a,b,q,vol,len] of [['bandpass',2400,380,.7,.5,1.5],['lowpass',420,90,.5,.8,.7]]){
-    const n=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
-    n.buffer=noiseBuf;f.type=type;f.Q.value=q;f.frequency.setValueAtTime(a,t);f.frequency.exponentialRampToValueAtTime(b,t+len);
-    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.03);g.gain.exponentialRampToValueAtTime(.0001,t+len);
-    n.connect(f).connect(g).connect(master);n.start(t,Math.random());n.stop(t+len);
-  }
-  plop(.45,1);
-  for(let i=0;i<12;i++)plop(.05+Math.random()*.13,Math.random()*.8,.08+Math.random()**1.5*1.5,Math.random()*1.6-.8);
+  if(!ac||!soundOn||!sounds)return;
+  const s=sounds.splash;let i;do i=Math.random()*s.at.length|0;while(i===lastSplash&&s.at.length>1);lastSplash=i;
+  play(s,i,2.5,.95,.9+Math.random()*.16,0,0);
+  for(let k=0;k<4;k++)plop(.08+Math.random()*.12,Math.random()*.8,1+Math.random()*1.4,Math.random()*1.6-.8);
 }
-
 const gl=cv.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
 const okGL=gl&&gl.getExtension('EXT_color_buffer_float');
 if(!okGL){fit();addEventListener('resize',fit);document.fonts?.ready.then(fit);btn.onclick=()=>setTheme(!target)}
@@ -387,12 +403,12 @@ function raining(dt){
   idle+=dt;
   const goal=idle>5&&!flood&&!drag&&!calm.matches?1:0;
   wetness+=Math.max(-dt*1.4,Math.min(dt*.35,goal-wetness));
-  if(bed)bed.gain.setTargetAtTime(wetness*.035,ac.currentTime,.2);
+  if(bed)bed.gain.setTargetAtTime(wetness*.36,ac.currentTime,.2);
   nextDrop-=dt*wetness;
   if(nextDrop<0&&wetness>.02){
     nextDrop=.06+Math.random()*.16;
     const x=Math.random()*W,y=Math.random()*Hh,big=Math.random()**2.2,r=S*(.035+big*.11);
-    if(ac?.state==='running'&&Math.random()<.65)plop(.02+big*.09,.1+big*.7,0,x/W*1.6-.8);
+    if(ac?.state==='running'&&Math.random()<.45)plop(.03+big*.16,.1+big*.7,0,x/W*1.6-.8);
     if(inPill(x,y)<S*.04)splat(x,y,S*(.07+big*.08),-S*(.05+big*.07));
     else if(rain.length<(W<700?26:40))rain.push({x,y,r,age:0,vy:0,go:0,trail:0});
   }
@@ -461,7 +477,7 @@ function physics(dt,time){
 /* ---------- ovládání ---------- */
 let moved=false,skipClick=false;
 btn.addEventListener('pointerdown',e=>{
-  if(e.button)return;wake();plop(.16,.45);moved=false;skipClick=false;
+  if(e.button)return;wake();plop(.4,.6);moved=false;skipClick=false;
   if(Math.hypot(e.clientX-knob.x,e.clientY-knob.y)<S){drag={x:knob.x,y:knob.y,dx:knob.x-e.clientX,dy:knob.y-e.clientY,sx:e.clientX};btn.setPointerCapture(e.pointerId)}
   splat(e.clientX,e.clientY,S*.22,-S*.05);
 });

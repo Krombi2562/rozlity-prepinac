@@ -14,7 +14,7 @@ Otevři `index.html` v prohlížeči. Není potřeba nic instalovat ani sestavov
 ## Déšť a zvuk
 
 - Když se 5 sekund nic neděje, začne pršet. Pohyb myši nebo dotyk déšť zastaví.
-- Zvuky počítá Web Audio, nejsou to nahrávky. Prohlížeč je pustí až po prvním kliknutí. Ztlumíš je ikonou v rohu.
+- Zvuky jsou sestříhané skutečné nahrávky v souboru `zvuky.js`. Prohlížeč je pustí až po prvním kliknutí. Ztlumíš je ikonou v rohu.
 
 ## Použití v kódu
 
@@ -30,3 +30,11 @@ Zvolený režim je v atributu `data-theme` na elementu `<html>` a ukládá se do
 WebGL 2 ve třech krocích: vlnová rovnice, tvar hladiny, lom světla s odlesky. Bez WebGL 2 se zobrazí jednoduchý přepínač v CSS. Při omezeném pohybu v systému se režim přepne bez rozlití.
 
 Voda láme jen nadpis a odstavec (`h1`, `p`), které se kreslí do textury ve funkci `paint()`.
+
+## Zdroje zvuků
+
+Všechny nahrávky jsou na Wikimedia Commons vedené jako public domain:
+
+- déšť: [Rain (1).ogg](https://commons.wikimedia.org/wiki/File:Rain_%281%29.ogg), ezwa
+- šplouchnutí: [Bathtub water splashes.ogg](https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg), gradha
+- kapky: [Water flowing pouring trickling.ogg](https://commons.wikimedia.org/wiki/File:Water_flowing_pouring_trickling.ogg), stephan
