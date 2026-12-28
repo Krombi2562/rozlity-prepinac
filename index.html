@@ -359,7 +359,7 @@ function physics(dt,time){
   for(const d of flung){const k=Math.exp(-dt*2.7);d.vx*=k;d.vy*=k;d.x+=d.vx*dt;d.y+=d.vy*dt;d.age+=dt}
   if(!flood&&cur!==target){if(calm.matches)cur=target;else startFlood()}
   if(flood){
-    flood.t+=dt;
+    flood.t+=dt*(target===flood.to?1:3.5); // čeká-li další přepnutí, doběhne rychleji
     if(flood.t>=END){cur=flood.to;flood=null;flung=[]}
   }
 }
@@ -371,8 +371,10 @@ btn.addEventListener('pointerdown',e=>{
   if(Math.hypot(e.clientX-knob.x,e.clientY-knob.y)<S){drag={x:knob.x,y:knob.y,dx:knob.x-e.clientX,dy:knob.y-e.clientY,sx:e.clientX};btn.setPointerCapture(e.pointerId)}
   splat(e.clientX,e.clientY,S*.22,-S*.05);
 });
-btn.addEventListener('pointermove',e=>{if(drag){drag.x=e.clientX+drag.dx;drag.y=e.clientY+drag.dy;if(Math.abs(e.clientX-drag.sx)>7)moved=true}});
-const drop=()=>{if(!drag)return;const x=drag.x;drag=null;if(moved){skipClick=true;setTheme(x>cx)}};
+btn.addEventListener('pointermove',e=>{if(drag){drag.x=e.clientX+drag.dx;drag.y=e.clientY+drag.dy;if(Math.abs(e.clientX-drag.sx)>7)moved=true;
+  // přepne hned za středem, malá rezerva brání blikání tam a zpět
+  if(moved&&Math.abs(drag.x-cx)>S*.12)setTheme(drag.x>cx)}});
+const drop=()=>{if(!drag)return;drag=null;if(moved)skipClick=true};
 btn.addEventListener('pointerup',drop);
 btn.addEventListener('pointercancel',()=>{drag=null});
 btn.addEventListener('click',()=>{if(skipClick){skipClick=false;return}setTheme(!target)});
