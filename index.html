@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Rozlitý přepínač</title>
-<meta name="claude:search" content="Obří přepínač světlého a tmavého režimu z tekutého skla (liquid glass dark mode toggle). Má tvar pilulky z čiré vody položené přes plakátový nápis, kolem jsou kapky; v kapce je vidět druhá verze stránky a po kliknutí nebo přetažení se rozlije přes celou obrazovku. Černobílá stránka s WebGL simulací vody.">
+<meta name="claude:search" content="Obří přepínač světlého a tmavého režimu z tekutého skla (liquid glass dark mode toggle). Má tvar pilulky z čiré vody položené přes plakátový nápis, kolem jsou kapky; v kapce je vidět druhá verze stránky a po kliknutí nebo přetažení se rozlije přes celou obrazovku. Když se chvíli nic neděje, začne na stránku pršet. Vodní zvuky jdou ztlumit. Černobílá stránka s WebGL simulací vody.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,12 @@ h1 span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-
 h1 i{font-style:normal}
 :root:not([data-theme=dark]) .d,:root[data-theme=dark] .l{visibility:hidden}
 p{position:absolute;left:16px;right:16px;bottom:max(20px,env(safe-area-inset-bottom,0px));text-align:center;text-wrap:balance}
-@media(orientation:portrait){h1 i{display:block}}
+.by{left:auto;right:20px;text-align:right}
+#snd{position:absolute;left:10px;bottom:max(10px,env(safe-area-inset-bottom,0px));width:44px;height:44px;padding:11px;border:0;background:none;color:#fff;mix-blend-mode:difference;cursor:pointer}
+#snd svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#snd:focus-visible{outline:2px solid #fff;outline-offset:-4px;border-radius:12px}
+#snd[aria-pressed=true] .off,#snd[aria-pressed=false] .on{display:none}
+@media(orientation:portrait){h1 i{display:block}.by{top:18px;bottom:auto}#snd{top:8px;bottom:auto}}
 #t{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:0;padding:0;background:none;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;width:min(88vw,720px);aspect-ratio:2.55}
 #t:focus-visible{outline:3px solid var(--ink);outline-offset:26px}
 #t:active{cursor:grabbing}
@@ -35,8 +40,10 @@ p{position:absolute;left:16px;right:16px;bottom:max(20px,env(safe-area-inset-bot
 <body>
 <h1 aria-label="Bílá a černá"><span class="l" aria-hidden="true"><i>Bí</i><i>lá</i></span><span class="d" aria-hidden="true"><i>Čer</i><i>ná</i></span></h1>
 <p>Klikni na kapku, nebo ji přetáhni na druhou stranu</p>
+<p class="by">made by Krombi25</p>
 <canvas id="water" aria-hidden="true"></canvas>
 <button id="t" type="button" role="switch" aria-checked="false" aria-label="Tmavý režim"></button>
+<button id="snd" type="button" aria-pressed="true" aria-label="Zvuk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"/><path class="off" d="m16 9.5 5 5m0-5-5 5"/></svg></button>
 
 <script id="common" type="x-shader">#version 300 es
 precision highp float;
@@ -70,7 +77,7 @@ void main(){
 <!-- 2. tvar vody: r = výška hladiny, g = hrana rozlití, b = kapka, a = kaluž -->
 <script id="field" type="x-shader">
 uniform sampler2D uSim;uniform vec2 uSize,uGrid;uniform float uScale,uS,uTime,uR,uAmp,uFade,uSeed,uPress;
-uniform vec2 uC,uO,uStretch;uniform vec3 uK[3];uniform vec4 uMode;uniform vec4 uDrop[24];uniform int uDrops;
+uniform vec2 uC,uO,uStretch;uniform vec3 uK[3];uniform vec4 uMode;uniform vec4 uDrop[64];uniform int uDrops;
 out vec4 o;
 float smin(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
 float cubic(vec2 uv){ // bikubické čtení, jinak jsou v odlescích vidět čtverečky
@@ -88,8 +95,10 @@ void main(){
   float f=1e4;
   if(uR>0.) f=length(p-uO)-uR+uAmp*((fbm(u*.62+uSeed)-.47)*2.6);
   for(int i=0;i<uDrops;i++){
-    vec4 D=uDrop[i];float e=D.z*.7,l=sqrt(dot(p-D.xy,p-D.xy)+e*e)-sqrt(D.z*D.z+e*e);
-    if(D.w<.5)d=smin(d,l,uS*.16);else f=smin(f,l,uS*.42);
+    vec4 D=uDrop[i];vec2 dq=abs(p-D.xy);if(D.w!=1.&&max(dq.x,dq.y)>D.z+uS*.45)continue; // daleko od kapky
+    float e=D.z*.7,l=sqrt(dot(p-D.xy,p-D.xy)+e*e)-sqrt(D.z*D.z+e*e);
+    if(D.w>1.5&&l>0.)l*=3.; // drobný déšť má jen těsný stín
+    if(D.w!=1.)d=smin(d,l,min(uS*.16,D.z*1.1));else f=smin(f,l,uS*.42);
   }
   // hlavní kapka
   vec2 k=p-uK[0].xy,ks=k/uStretch;float a=atan(k.y,k.x);
@@ -151,10 +160,10 @@ void main(){
   vec2 sh=vec2(-.10,-.17)*uS;
   vec4 S=texelFetch(uField,clamp(ivec2((p+sh)*uScale),ivec2(0),ivec2(sz)-1),0);
   float sd=min(min(S.a,S.b),S.g+(1.-uFade)*uS);
-  float shadow=smoothstep(uS*.17,-uS*.14,sd);
+  float shadow=smoothstep(uS*.12,-uS*.22,sd);
   dry*=1.-.36*shadow*(1.-T);
   dry+=.05*shadow*T;
-  float shT=smoothstep(uS*.17,-uS*.14,min(S.a,S.b))*(1.-max(cT,cK));
+  float shT=smoothstep(uS*.12,-uS*.22,min(S.a,S.b))*(1.-max(cT,cK));
   vec3 lit=col*(1.-.36*shT*(1.-T))+.05*shT*T;
   // světlo
   vec3 N=normalize(vec3(-g*1.15,1.));
@@ -210,7 +219,7 @@ new MutationObserver(()=>{const v=root.dataset.theme;if(v&&v!==themeName())setTh
 /* ---------- velikost nápisu ---------- */
 const pen=document.createElement('canvas').getContext('2d');
 function fit(){
-  const tall=innerHeight>innerWidth,top=18,room=innerHeight-top-68;
+  const tall=innerHeight>innerWidth,top=tall?56:18,room=innerHeight-top-(tall?92:68);
   for(const s of document.querySelectorAll('h1 span')){
     pen.font='100px '+getComputedStyle(s).fontFamily;
     const rows=[...s.children].map(i=>i.textContent),m=(tall?rows:[rows.join('')]).map(t=>pen.measureText(t));
@@ -221,6 +230,52 @@ function fit(){
     Object.assign(s.style,{fontSize:fs+'px',lineHeight:lh+'px',top:base-(lh+A-D)/2+'px',transform:'translateX(-50%)'});
   }
 }
+/* ---------- zvuk: vše se počítá, žádné nahrávky ---------- */
+const snd=$('#snd');let ac=null,master,noiseBuf,bed,soundOn=true;
+try{soundOn=localStorage.getItem('zvuk')!=='off'}catch{}
+snd.setAttribute('aria-pressed',soundOn);
+function wake(){ // prohlížeč dovolí zvuk až po prvním kliknutí nebo klávese
+  if(!soundOn)return;
+  if(!ac){
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+    ac=new AC();master=ac.createGain();master.gain.value=.8;
+    const comp=ac.createDynamicsCompressor();master.connect(comp).connect(ac.destination);
+    noiseBuf=ac.createBuffer(1,ac.sampleRate*3,ac.sampleRate);
+    const a=noiseBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
+    const n=ac.createBufferSource(),lo=ac.createBiquadFilter(),hi=ac.createBiquadFilter();
+    n.buffer=noiseBuf;n.loop=true;lo.type='lowpass';lo.frequency.value=2600;hi.type='highpass';hi.frequency.value=500;
+    bed=ac.createGain();bed.gain.value=0;n.connect(lo).connect(hi).connect(bed).connect(master);n.start();
+  }
+  if(ac.state!=='running')ac.resume().catch(()=>{});
+}
+for(const e of ['pointerdown','pointerup','click','keydown'])addEventListener(e,wake,true);
+document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():soundOn&&ac.resume()});
+snd.addEventListener('click',()=>{
+  soundOn=!soundOn;snd.setAttribute('aria-pressed',soundOn);
+  try{localStorage.setItem('zvuk',soundOn?'on':'off')}catch{}
+  if(soundOn){wake();plop(.3,.5)}else ac?.suspend();
+});
+function plop(vol,size,delay=0,pan=0){ // size 0 = malá kapka, 1 = velká
+  if(!ac||!soundOn)return;
+  const t=ac.currentTime+delay+.005,o=ac.createOscillator(),g=ac.createGain(),f=(1250-size*900)*(.85+Math.random()*.3),d=.07+size*.13;
+  o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*(1.7+Math.random()*.7),t+d);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+d*1.5);
+  let out=o.connect(g);if(ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pan));out=out.connect(p)}
+  out.connect(master);o.start(t);o.stop(t+d*1.6);
+}
+function splash(){
+  if(!ac||!soundOn)return;
+  const t=ac.currentTime+.005;
+  for(const [type,a,b,q,vol,len] of [['bandpass',2400,380,.7,.5,1.5],['lowpass',420,90,.5,.8,.7]]){
+    const n=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+    n.buffer=noiseBuf;f.type=type;f.Q.value=q;f.frequency.setValueAtTime(a,t);f.frequency.exponentialRampToValueAtTime(b,t+len);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.03);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+    n.connect(f).connect(g).connect(master);n.start(t,Math.random());n.stop(t+len);
+  }
+  plop(.45,1);
+  for(let i=0;i<12;i++)plop(.05+Math.random()*.13,Math.random()*.8,.08+Math.random()**1.5*1.5,Math.random()*1.6-.8);
+}
+
 const gl=cv.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
 const okGL=gl&&gl.getExtension('EXT_color_buffer_float');
 if(!okGL){fit();addEventListener('resize',fit);document.fonts?.ready.then(fit);btn.onclick=()=>setTheme(!target)}
@@ -324,7 +379,46 @@ let flung=[],splats=[],flood=null,drag=null,seed=Math.random()*40;
 const splat=(x,y,r,w)=>splats.length<24&&splats.push([x,y,r,w]);
 const mouse={x:-1e4,y:-1e4};
 
+/* ---------- déšť: začne, když se 5 s nic neděje ---------- */
+let rain=[],wetness=0,idle=0,nextDrop=0;
+for(const e of ['pointermove','pointerdown','keydown'])addEventListener(e,()=>{idle=0});
+const inPill=(x,y)=>Math.hypot(Math.max(Math.abs(x-cx)-S*1.62,0),y-cy)-S*.95;
+function raining(dt){
+  idle+=dt;
+  const goal=idle>5&&!flood&&!drag&&!calm.matches?1:0;
+  wetness+=Math.max(-dt*1.4,Math.min(dt*.35,goal-wetness));
+  if(bed)bed.gain.setTargetAtTime(wetness*.035,ac.currentTime,.2);
+  nextDrop-=dt*wetness;
+  if(nextDrop<0&&wetness>.02){
+    nextDrop=.06+Math.random()*.16;
+    const x=Math.random()*W,y=Math.random()*Hh,big=Math.random()**2.2,r=S*(.035+big*.11);
+    if(ac?.state==='running'&&Math.random()<.65)plop(.02+big*.09,.1+big*.7,0,x/W*1.6-.8);
+    if(inPill(x,y)<S*.04)splat(x,y,S*(.07+big*.08),-S*(.05+big*.07));
+    else if(rain.length<(W<700?26:40))rain.push({x,y,r,age:0,vy:0,go:0,trail:0});
+  }
+  const gone=flood?ease(Math.min(flood.t/FLOW,1))*flood.max*.85:0;
+  for(const d of rain){
+    d.age+=dt;
+    d.r-=S*dt*(.0035+(1-wetness)*.012);                                  // vysychá
+    if(flood&&Math.hypot(d.x-flood.o.x,d.y-flood.o.y)<gone)d.r*=Math.exp(-dt*9); // spláchne ho rozlití
+    // těžká kapka se trhaně rozjede dolů
+    if(d.r>S*.088){
+      d.go-=dt;if(d.go<0){d.go=.25+Math.random()*.9;d.want=Math.random()<.3?0:S*(.5+Math.random()*2.2)*d.r/(S*.12)}
+      d.vy+=((d.want||0)-d.vy)*(1-Math.exp(-dt*5));
+    }else d.vy*=Math.exp(-dt*6);
+    const m=d.vy*dt;d.y+=m;d.x+=Math.sin(d.y/S*3+d.r)*m*.12;d.trail+=m;
+    if(d.trail>S*.4&&rain.length<40){d.trail=-S*Math.random()*.7;d.r*=.965;rain.push({x:d.x,y:d.y-d.r*1.3,r:S*(.022+Math.random()*.018),age:.2,vy:0,go:0,trail:0,from:d})}
+    if(inPill(d.x,d.y)<-d.r*.3){splat(d.x,d.y,S*.12,-S*.06);d.r=0}        // vteče do pilulky
+    for(const q of rain){ // dvě kapky se slijí
+      if(q===d||q.r<=0||d.r<q.r||q.from===d&&q.age<.9)continue;
+      if(Math.hypot(q.x-d.x,q.y-d.y)<d.r+q.r*.4){d.x+=(q.x-d.x)*q.r*q.r/(d.r*d.r+q.r*q.r);d.r=Math.min(Math.hypot(d.r,q.r),S*.17);q.r=0}
+    }
+  }
+  rain=rain.filter(d=>d.r>S*.012&&d.y<Hh+d.r*2);
+}
+
 function startFlood(){
+  splash();
   const o={x:knob.x,y:knob.y};
   flood={t:0,from:cur,to:target,o,max:Math.hypot(Math.max(o.x,W-o.x),Math.max(o.y,Hh-o.y))};
   seed=Math.random()*40;
@@ -357,7 +451,7 @@ function physics(dt,time){
     d.vx+=((hx-d.x)*38-d.vx*4.2)*dt;d.vy+=((hy-d.y)*38-d.vy*4.2)*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;
   }
   for(const d of flung){const k=Math.exp(-dt*2.7);d.vx*=k;d.vy*=k;d.x+=d.vx*dt;d.y+=d.vy*dt;d.age+=dt}
-  if(!flood&&cur!==target){if(calm.matches)cur=target;else startFlood()}
+  if(!flood&&cur!==target){if(calm.matches){cur=target;plop(.35,.9)}else startFlood()}
   if(flood){
     flood.t+=dt*(target===flood.to?1:3.5); // čeká-li další přepnutí, doběhne rychleji
     if(flood.t>=END){cur=flood.to;flood=null;flung=[]}
@@ -367,7 +461,7 @@ function physics(dt,time){
 /* ---------- ovládání ---------- */
 let moved=false,skipClick=false;
 btn.addEventListener('pointerdown',e=>{
-  if(e.button)return;moved=false;skipClick=false;
+  if(e.button)return;wake();plop(.16,.45);moved=false;skipClick=false;
   if(Math.hypot(e.clientX-knob.x,e.clientY-knob.y)<S){drag={x:knob.x,y:knob.y,dx:knob.x-e.clientX,dy:knob.y-e.clientY,sx:e.clientX};btn.setPointerCapture(e.pointerId)}
   splat(e.clientX,e.clientY,S*.22,-S*.05);
 });
@@ -400,6 +494,7 @@ function step(dt){
   if(!still)time+=dt;
   drip-=dt;if(drip<0&&!still){drip=1.6+Math.random()*2.4;splat(cx+(Math.random()-.5)*S*4.2,cy+(Math.random()-.5)*S*1.1,S*.1,-S*.05)}
   for(let i=0;i<4;i++)physics(dt/4,time);
+  raining(dt);
   const ft=flood?flood.t:0,go=flood?ease(Math.min(ft/FLOW,1)):0;
   const amp=flood?Math.min(go*flood.max*.55,S*1.25):0;
   const R=flood?go*(flood.max+S*2.2):0;
@@ -412,9 +507,10 @@ function step(dt){
     draw(P.sim,simB.f,gw,gh,{uSim:simA.t,uField:field.t,uSize:[W,Hh],uGrid:[gw,gh],uS:S,uFlood:fl,uTime:time,uSplat:a,uSplats:now.length});
     [simA,simB]=[simB,simA];
   }
-  const D=new Float32Array(96);let n=0;
+  const D=new Float32Array(256);let n=0;
   for(const d of clear)D.set([d.x,d.y,d.r*S,0],4*n++);
   if(flood)for(const d of flung)D.set([d.x,d.y,d.r*Math.min(1,d.age*6),1],4*n++);
+  for(const d of rain){if(n>=64)break;const a=Math.min(d.age/.11,1);D.set([d.x,d.y,d.r*(a+Math.sin(a*3.1416)*.35),2],4*n++)}
   const st=1+Math.min(Math.abs(knob.vx)/(S*34),.28),r0=S*.76*(1+.07*knob.press);
   const K=[knob.x,knob.y,r0];for(const f of tailBlobs)K.push(f.x,f.y,f.r*S);
   draw(P.field,field.f,cv.width,cv.height,{uSim:simA.t,uSize:[W,Hh],uGrid:[gw,gh],uScale:scale,uS:S,uTime:time,uR:R,uAmp:amp,uFade:fade,uSeed:seed,uPress:knob.press,

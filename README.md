@@ -11,6 +11,11 @@ Otevři `index.html` v prohlížeči. Není potřeba nic instalovat ani sestavov
 - kliknutí nebo přetažení kapky
 - klávesy: mezerník, Enter, šipky vlevo a vpravo
 
+## Déšť a zvuk
+
+- Když se 5 sekund nic neděje, začne pršet. Pohyb myši nebo dotyk déšť zastaví.
+- Zvuky počítá Web Audio, nejsou to nahrávky. Prohlížeč je pustí až po prvním kliknutí. Ztlumíš je ikonou v rohu.
+
 ## Použití v kódu
 
 ```js
