@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Rozlitý přepínač</title>
+<meta name="claude:search" content="Obří přepínač světlého a tmavého režimu z tekutého skla (liquid glass dark mode toggle). Má tvar pilulky z čiré vody položené přes plakátový nápis, kolem jsou kapky; v kapce je vidět druhá verze stránky a po kliknutí nebo přetažení se rozlije přes celou obrazovku. Černobílá stránka s WebGL simulací vody.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Instrument+Sans:wght@500&display=swap&subset=latin-ext">
+<style>
+:root{--bg:#ececea;--ink:#0a0a0b;color-scheme:light}
+:root[data-theme=dark]{--bg:#070708;--ink:#efefec;color-scheme:dark}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:500 16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow:hidden;position:relative}
+#water{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+h1{position:absolute;inset:0;font:400 100px/1 Anton,Impact,"Arial Narrow",sans-serif;user-select:none;-webkit-user-select:none}
+h1 span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap;text-align:center}
+h1 i{font-style:normal}
+:root:not([data-theme=dark]) .d,:root[data-theme=dark] .l{visibility:hidden}
+p{position:absolute;left:16px;right:16px;bottom:max(20px,env(safe-area-inset-bottom,0px));text-align:center;text-wrap:balance}
+@media(orientation:portrait){h1 i{display:block}}
+#t{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:0;padding:0;background:none;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;width:min(88vw,720px);aspect-ratio:2.55}
+#t:focus-visible{outline:3px solid var(--ink);outline-offset:26px}
+#t:active{cursor:grabbing}
+/* Při běžícím WebGL kreslí text plátno, DOM zůstává kvůli přístupnosti */
+.gl h1,.gl p{color:transparent}
+/* Záloha bez WebGL */
+:root:not(.gl) #t{background:color-mix(in srgb,var(--ink) 12%,transparent);backdrop-filter:blur(14px);box-shadow:inset 0 2px 8px color-mix(in srgb,var(--ink) 35%,transparent)}
+:root:not(.gl) #t::after{content:"";position:absolute;top:8%;left:3%;height:84%;aspect-ratio:1;border-radius:50%;background:var(--ink);transition:left .4s}
+:root[data-theme=dark]:not(.gl) #t::after{left:64%}
+</style>
+</head>
+<body>
+<h1 aria-label="Bílá a černá"><span class="l" aria-hidden="true"><i>Bí</i><i>lá</i></span><span class="d" aria-hidden="true"><i>Čer</i><i>ná</i></span></h1>
+<p>Klikni na kapku, nebo ji přetáhni na druhou stranu</p>
+<canvas id="water" aria-hidden="true"></canvas>
+<button id="t" type="button" role="switch" aria-checked="false" aria-label="Tmavý režim"></button>
+
+<script id="common" type="x-shader">#version 300 es
+precision highp float;
+precision highp sampler2D;
+float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float noise(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*noise(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.48;}return s;}
+</script>
+
+<!-- 1. vlnová rovnice: r = výška, g = rychlost -->
+<script id="sim" type="x-shader">
+uniform sampler2D uSim,uField;uniform vec2 uSize,uGrid;uniform float uS,uFlood,uTime;
+uniform vec4 uSplat[8];uniform int uSplats;
+out vec4 o;
+void main(){
+  vec2 uv=gl_FragCoord.xy/uGrid,e=1./uGrid,p=uv*uSize;
+  vec4 c=texture(uSim,uv),F=texture(uField,uv);
+  vec2 n2=texture(uSim,uv+vec2(e.x,0)).rg+texture(uSim,uv-vec2(e.x,0)).rg+texture(uSim,uv+vec2(0,e.y)).rg+texture(uSim,uv-vec2(0,e.y)).rg;float n=n2.r;
+  float d=texture(uSim,uv+e).r+texture(uSim,uv-e).r+texture(uSim,uv+vec2(e.x,-e.y)).r+texture(uSim,uv+vec2(-e.x,e.y)).r;
+  float lap=(n*4.+d)/20.-c.r;
+  float wet=smoothstep(uS*.06,-uS*.06,min(F.g,min(F.b,F.a)));
+  float v=(mix(c.g,n2.g*.25,.09)+lap*.7)*mix(.86,.985,wet); // viskozita uhladí drobné zuby
+  float h=(c.r+v+lap*.03)*mix(.9,.996,wet);
+  for(int i=0;i<uSplats;i++){vec2 q=(p-uSplat[i].xy)/uSplat[i].z;v+=uSplat[i].w*exp(-dot(q,q));}
+  if(uFlood>0.){float a=(F.g+uS*.1)/(uS*.13);v+=uFlood*exp(-a*a)*(noise(p/uS*2.2+uTime*2.)-.45);}
+  o=vec4(clamp(h,-60.,60.),clamp(v,-30.,30.),0,1);
+}
+</script>
+
+<!-- 2. tvar vody: r = výška hladiny, g = hrana rozlití, b = kapka, a = kaluž -->
+<script id="field" type="x-shader">
+uniform sampler2D uSim;uniform vec2 uSize,uGrid;uniform float uScale,uS,uTime,uR,uAmp,uFade,uSeed,uPress;
+uniform vec2 uC,uO,uStretch;uniform vec3 uK[3];uniform vec4 uMode;uniform vec4 uDrop[24];uniform int uDrops;
+out vec4 o;
+float smin(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
+float cubic(vec2 uv){ // bikubické čtení, jinak jsou v odlescích vidět čtverečky
+  vec2 st=uv*uGrid-.5,i=floor(st),f=st-i,f2=f*f,f3=f2*f;
+  vec2 w0=(1.-f)*(1.-f)*(1.-f)/6.,w1=(4.-6.*f2+3.*f3)/6.,w3=f3/6.,w2=1.-w0-w1-w3;
+  vec2 g0=w0+w1,g1=w2+w3,a=(i-.5+w1/g0)/uGrid,b=(i+1.5+w3/g1)/uGrid;
+  return g0.y*(g0.x*texture(uSim,a).r+g1.x*texture(uSim,vec2(b.x,a.y)).r)+g1.y*(g0.x*texture(uSim,vec2(a.x,b.y)).r+g1.x*texture(uSim,b).r);}
+float dome(float x,float n){x=clamp(x,0.,1.);return 1.-pow(1.-x,n);}
+void main(){
+  vec2 p=gl_FragCoord.xy/uScale,u=p/uS,q=p-uC;
+  // pilulka: přesný tvar, okraj se jen nepatrně chvěje
+  vec2 b=abs(q)-vec2(uS*1.62,0.);
+  float d=length(vec2(max(b.x,0.),b.y))-uS*.95;
+  d+=uS*(noise(u*1.1+vec2(3.,uTime*.25))-.5)*.022;
+  float f=1e4;
+  if(uR>0.) f=length(p-uO)-uR+uAmp*((fbm(u*.62+uSeed)-.47)*2.6);
+  for(int i=0;i<uDrops;i++){
+    vec4 D=uDrop[i];float e=D.z*.7,l=sqrt(dot(p-D.xy,p-D.xy)+e*e)-sqrt(D.z*D.z+e*e);
+    if(D.w<.5)d=smin(d,l,uS*.16);else f=smin(f,l,uS*.42);
+  }
+  // hlavní kapka
+  vec2 k=p-uK[0].xy,ks=k/uStretch;float a=atan(k.y,k.x);
+  float r=uK[0].z*(1.+uMode.x*cos(2.*a)+uMode.y*cos(3.*a+uTime*.7)+uMode.z*sin(4.*a-uTime*.5)+.018*sin(3.*a+uTime*1.1)+.014*sin(2.*a-uTime*.8));
+  float dk=length(ks)-r;
+  dk=smin(dk,length(p-uK[1].xy)-uK[1].z,uS*.55);
+  dk=smin(dk,length(p-uK[2].xy)-uK[2].z,uS*.55);
+  d=smin(d,dk-uS*.05,uS*.12);
+  // výška
+  float tail=exp(min(f,0.)/(uS*2.6))*uFade;
+  float h=uS*.25*dome(-d/(uS*.62),2.6);
+  float x=-dk/uK[0].z;
+  h+=uS*(.33*dome(x,2.)+.17*dome(x,6.))*(1.-.22*uPress);
+  h+=uS*.34*dome(-f/(uS*.5),2.4)*tail;
+  float inT=smoothstep(0.,-uS*.3,d),inF=smoothstep(0.,-uS*.2,f)*exp(min(f,0.)/(uS*7.))*uFade;
+  h+=cubic(p/uSize)*max(inT,inF);
+  o=vec4(h,f,dk,d);
+}
+</script>
+
+<!-- 3. lom, disperze, odlesky, stíny -->
+<script id="shade" type="x-shader">
+uniform sampler2D uField,uLight,uDark;uniform vec2 uSize;uniform float uScale,uS,uTime,uFrom,uTo,uKA,uKB,uFill,uFade;uniform vec3 uK0;
+out vec4 o;
+vec3 page(vec2 p,float t){vec2 uv=p/uSize;if(t<.004)return textureLod(uLight,uv,0.).rgb;if(t>.996)return textureLod(uDark,uv,0.).rgb;return mix(textureLod(uLight,uv,0.).rgb,textureLod(uDark,uv,0.).rgb,t);}
+float H(ivec2 i){return texelFetch(uField,clamp(i,ivec2(0),textureSize(uField,0)-1),0).r;}
+float box(vec2 p,vec2 c,vec2 s,float a,float b){p-=c;p=mat2(cos(a),-sin(a),sin(a),cos(a))*p;vec2 d=abs(p)-s;return smoothstep(b,-b,max(d.x,d.y));}
+void main(){
+  vec2 sz=vec2(textureSize(uField,0)),px=vec2(gl_FragCoord.x,sz.y-gl_FragCoord.y),p=px/uScale;
+  ivec2 i=ivec2(px);vec4 F=texelFetch(uField,i,0);
+  float l=H(i-ivec2(1,0)),r=H(i+ivec2(1,0)),u=H(i-ivec2(0,1)),dn=H(i+ivec2(0,1));
+  vec2 g=vec2(r-l,dn-u)*.5*uScale;
+  int j=int(max(2.,3.*uScale));
+  float lap=(H(i+ivec2(j,0))+H(i-ivec2(j,0))+H(i+ivec2(0,j))+H(i-ivec2(0,j))-4.*F.r)*uScale*uScale/float(j*j);
+  float aa=.75/uScale;
+  float tail=exp(min(F.g,0.)/(uS*3.2))*uFade;
+  float cT=smoothstep(aa,-aa,F.a),cK=smoothstep(aa,-aa,F.b),cF=smoothstep(aa,-aa,F.g);
+  float wet=max(max(cT,cK),cF*tail);
+  // která verze stránky je tady vidět
+  float T=mix(uFrom,uTo,cF);
+  float lev=uK0.y+uK0.z*1.25*(1.-2.*uFill)+sin(p.x/uS*4.+uTime*7.)*uS*.07*sin(uFill*3.14159);
+  float TK=mix(uKA,uKB,uFill<=0.?0.:smoothstep(-aa,aa,p.y-lev));
+  T=mix(T,TK,cK);
+  // lom s duhovou disperzí
+  vec3 col=vec3(0);
+  if(dot(g,g)>1e-5&&(cT+cK+cF)>0.){
+    float gl=length(g);vec2 gd=g/(1.+gl*.16)*uS*.5;
+    vec3 W=vec3(0);
+    float jit=hash(px)-.5;
+    for(int n=0;n<9;n++){
+      float t=(float(n)+.5+jit*.8)/9.;
+      vec3 w=clamp(vec3(1.5-abs(t*4.-.9),1.5-abs(t*4.-2.),1.5-abs(t*4.-3.1)),0.,1.);
+      col+=w*page(p+gd*(.9+t*.24),T);W+=w;
+    }
+    col/=W;
+  } else col=page(p,T);
+  vec3 dry=page(p,T);
+  // stín na suché stránce
+  vec2 sh=vec2(-.10,-.17)*uS;
+  vec4 S=texelFetch(uField,clamp(ivec2((p+sh)*uScale),ivec2(0),ivec2(sz)-1),0);
+  float sd=min(min(S.a,S.b),S.g+(1.-uFade)*uS);
+  float shadow=smoothstep(uS*.17,-uS*.14,sd);
+  dry*=1.-.36*shadow*(1.-T);
+  dry+=.05*shadow*T;
+  float shT=smoothstep(uS*.17,-uS*.14,min(S.a,S.b))*(1.-max(cT,cK));
+  vec3 lit=col*(1.-.36*shT*(1.-T))+.05*shT*T;
+  // světlo
+  vec3 N=normalize(vec3(-g*1.15,1.));
+  vec3 R=vec3(2.*N.z*N.xy,2.*N.z*N.z-1.);
+  vec2 L=normalize(vec2(-.5,-.8));
+  float slope=1.-N.z,side=dot(N.xy,L);
+  float caus=clamp(-lap*uS*.02,-.6,1.5);
+  vec3 wat=col;
+  wat*=1.-mix(.46,.15,T)*smoothstep(.0,.75,side)-mix(.1,0.,T)*slope;       // tmavší strana ke světlu
+  wat+=mix(.16,.17,T)*smoothstep(.05,.8,-side);                             // světlo soustředěné na protější straně
+  wat+=caus*mix(.05,.05,T);
+  float fres=.03+.75*pow(slope,1.7);
+  float sky=mix(.5,.13,T)+mix(.35,.5,T)*smoothstep(.5,-.9,R.y);
+  wat=mix(wat,vec3(sky),clamp(fres,0.,.8));
+  float win=box(R.xy,vec2(-.50,-.70),vec2(.25,.085),-.52,.05)*1.05;
+  win+=box(R.xy,vec2(-.80,-.34),vec2(.07,.045),-.52,.04)*.8;
+  win+=box(R.xy,vec2(.52,.74),vec2(.30,.028),-.56,.04)*.6;
+  vec3 hv=normalize(vec3(L*.62,1.55));
+  float spec=pow(max(dot(N,hv),0.),420.)*1.1;
+  // jemný duhový okraj
+  vec3 iri=.5+.5*cos(6.2832*(slope*2.3+vec3(0,.33,.67)));
+  wat+=(iri-.5)*.13*smoothstep(.12,.45,slope);
+  wat+=win*mix(.85,.8,T)+spec;
+  // kde voda vysychá, mizí i odlesky
+  float body=max(cT,cK);
+  col=mix(mix(dry,mix(lit,wat,smoothstep(0.,.55,tail)),cF),wat,body);
+  col+=(hash(px+uTime)-.5)/255.;
+  o=vec4(clamp(col,0.,1.),1);
+}
+</script>
+
+<script>
+{
+const root=document.documentElement,$=s=>document.querySelector(s);
+const btn=$('#t'),cv=$('#water');
+const calm=matchMedia('(prefers-reduced-motion:reduce)');
+let stored=null;try{stored=localStorage.getItem('theme')}catch{}
+const given=root.dataset.theme;
+let target=(given||stored||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))==='dark'?1:0;
+let cur=target; // co je teď vylité na stránce
+const themeName=()=>target?'dark':'light';
+function apply(){root.dataset.theme=themeName();btn.setAttribute('aria-checked',!!target)}
+function setTheme(v){
+  v=v?1:0;if(v===target)return;
+  target=v;apply();
+  try{localStorage.setItem('theme',themeName())}catch{}
+  dispatchEvent(new CustomEvent('themechange',{detail:themeName()}));
+}
+apply();
+// změna zvenčí (atribut data-theme) také spustí rozlití
+new MutationObserver(()=>{const v=root.dataset.theme;if(v&&v!==themeName())setTheme(v==='dark')}).observe(root,{attributes:true,attributeFilter:['data-theme']});
+
+/* ---------- velikost nápisu ---------- */
+const pen=document.createElement('canvas').getContext('2d');
+function fit(){
+  const tall=innerHeight>innerWidth,top=18,room=innerHeight-top-68;
+  for(const s of document.querySelectorAll('h1 span')){
+    pen.font='100px '+getComputedStyle(s).fontFamily;
+    const rows=[...s.children].map(i=>i.textContent),m=(tall?rows:[rows.join('')]).map(t=>pen.measureText(t));
+    const a=m[0].actualBoundingBoxAscent,step=tall?m[1].actualBoundingBoxAscent*1.05:0;
+    const fs=100*Math.min(innerWidth*.93/Math.max(...m.map(x=>x.width)),room/(a+step));
+    const lh=tall?step/100*fs:fs,A=m[0].fontBoundingBoxAscent*fs/100,D=m[0].fontBoundingBoxDescent*fs/100;
+    const base=top+(room-(a+step)*fs/100)/2+a*fs/100;
+    Object.assign(s.style,{fontSize:fs+'px',lineHeight:lh+'px',top:base-(lh+A-D)/2+'px',transform:'translateX(-50%)'});
+  }
+}
+const gl=cv.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
+const okGL=gl&&gl.getExtension('EXT_color_buffer_float');
+if(!okGL){fit();addEventListener('resize',fit);document.fonts?.ready.then(fit);btn.onclick=()=>setTheme(!target)}
+else run();
+
+function run(){
+/* ---------- programy ---------- */
+const src=id=>document.getElementById(id).textContent;
+const vs='#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}';
+function program(id){
+  const pr=gl.createProgram();
+  for(const [t,s] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,src('common')+src(id)]]){
+    const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(id+': '+gl.getShaderInfoLog(sh));
+    gl.attachShader(pr,sh);
+  }
+  gl.linkProgram(pr);
+  const u={},n=gl.getProgramParameter(pr,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){const a=gl.getActiveUniform(pr,i),k=a.name.replace('[0]','');u[k]={l:gl.getUniformLocation(pr,a.name),t:a.type}}
+  return{pr,u};
+}
+const P={sim:program('sim'),field:program('field'),shade:program('shade')};
+gl.bindVertexArray(gl.createVertexArray());
+function draw(p,fb,w,h,vals){
+  gl.useProgram(p.pr);gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.viewport(0,0,w,h);
+  let unit=0;
+  for(const k in vals){
+    const u=p.u[k],v=vals[k];if(!u)continue;
+    if(u.t===gl.SAMPLER_2D){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,v);gl.uniform1i(u.l,unit++)}
+    else if(u.t===gl.INT)gl.uniform1i(u.l,v);
+    else if(u.t===gl.FLOAT)gl.uniform1f(u.l,v);
+    else if(u.t===gl.FLOAT_VEC2)gl.uniform2fv(u.l,v);
+    else if(u.t===gl.FLOAT_VEC3)gl.uniform3fv(u.l,v);
+    else gl.uniform4fv(u.l,v);
+  }
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function tex(filter){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,filter],[gl.TEXTURE_MAG_FILTER,filter],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  return t;
+}
+function target2d(w,h,fmt,filter){
+  const t=tex(filter);gl.texImage2D(gl.TEXTURE_2D,0,fmt,w,h,0,gl.RGBA,fmt===gl.RGBA32F?gl.FLOAT:gl.HALF_FLOAT,null);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+  return{t,f,free(){gl.deleteTexture(t);gl.deleteFramebuffer(f)}};
+}
+
+/* ---------- stránka do textury (světlá i tmavá) ---------- */
+const pages=[tex(gl.LINEAR),tex(gl.LINEAR)],colors=[['#ececea','#0a0a0b'],['#070708','#efefec']];
+const paper=document.createElement('canvas'),c2=paper.getContext('2d');
+function paint(){
+  fit();
+  const k=Math.min(devicePixelRatio||1,2);
+  paper.width=Math.round(W*k);paper.height=Math.round(Hh*k);
+  for(const th of [0,1]){
+    c2.setTransform(k,0,0,k,0,0);
+    c2.fillStyle=colors[th][0];c2.fillRect(0,0,W,Hh);c2.fillStyle=colors[th][1];
+    const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    for(let n;n=walk.nextNode();){
+      const el=n.parentElement;
+      if(!el.closest('h1,p')||el.closest(th?'.l':'.d'))continue;
+      const cs=getComputedStyle(el);c2.font=`${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      for(const m of n.data.matchAll(/\S+/g)){
+        const r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+m[0].length);
+        const b=r.getBoundingClientRect(),q=c2.measureText(m[0]);
+        c2.fillText(m[0],b.left,b.top+(b.height+q.fontBoundingBoxAscent-q.fontBoundingBoxDescent)/2);
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D,pages[th]);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,paper);
+  }
+}
+
+/* ---------- rozměry ---------- */
+let W,Hh,S,cx,cy,scale=1,quality=1,gw,gh,simA,simB,field;
+const travel=()=>S*1.6;
+const homeX=()=>cx+(target?1:-1)*travel();
+function resize(force){
+  const w=innerWidth,h=innerHeight;if(!w||!h)return;
+  if(force||w!==W||h!==Hh){
+    W=w;Hh=h;S=Math.min(W/5.9,Hh*.215,175);cx=W/2;cy=Hh/2;
+    btn.style.width=S*5.1+'px';btn.style.aspectRatio='auto';btn.style.height=S*1.95+'px';
+    gw=Math.ceil(W/3.2);gh=Math.ceil(Hh/3.2);
+    simA?.free();simB?.free();simA=target2d(gw,gh,gl.RGBA16F,gl.LINEAR);simB=target2d(gw,gh,gl.RGBA16F,gl.LINEAR);
+    knob.x=homeX();knob.y=cy;knob.vx=knob.vy=0;for(const f of tailBlobs){f.x=knob.x;f.y=cy}
+    clear.forEach(d=>{d.x=cx+d.hx*S;d.y=cy+d.hy*S;d.vx=d.vy=0});
+    paint();
+  }
+  scale=Math.min(Math.max(devicePixelRatio||1,1.4),1.75)*quality;
+  cv.width=Math.round(W*scale);cv.height=Math.round(Hh*scale);
+  field?.free();field=target2d(cv.width,cv.height,gl.RGBA32F,gl.NEAREST);
+}
+
+/* ---------- fyzika kapky ---------- */
+const knob={x:0,y:0,vx:0,vy:0,press:0,m:[0,0,0],mv:[0,0,0]};
+const tailBlobs=[{x:0,y:0,k:11,r:.52},{x:0,y:0,k:6.5,r:.34}];
+const clear=[[-2.98,-.62,.15],[-2.62,1.12,.20],[-.95,-1.38,.13],[1.25,1.42,.17],[2.72,-1.02,.21],[3.02,.42,.10],[-3.2,.32,.075],[1.72,1.5,.07]].map(([hx,hy,r])=>({hx,hy,r,x:0,y:0,vx:0,vy:0}));
+let flung=[],splats=[],flood=null,drag=null,seed=Math.random()*40;
+const splat=(x,y,r,w)=>splats.length<24&&splats.push([x,y,r,w]);
+const mouse={x:-1e4,y:-1e4};
+
+function startFlood(){
+  const o={x:knob.x,y:knob.y};
+  flood={t:0,from:cur,to:target,o,max:Math.hypot(Math.max(o.x,W-o.x),Math.max(o.y,Hh-o.y))};
+  seed=Math.random()*40;
+  splat(o.x,o.y,S*.5,-S*.06);
+  knob.mv[0]+=2.6;knob.mv[1]+=2;knob.mv[2]+=1.4;
+  for(let i=0;i<14;i++){
+    const a=i/14*6.283+Math.random()*.5,v=S*(5+Math.random()*13);
+    flung.push({x:o.x,y:o.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,r:S*(.07+Math.random()**2*.22),age:0});
+  }
+  for(const d of clear){const dx=d.x-o.x,dy=d.y-o.y,l=Math.hypot(dx,dy)+1;d.vx+=dx/l*S*3.2;d.vy+=dy/l*S*3.2}
+}
+
+const FLOW=2.1,END=3.1;
+function physics(dt,time){
+  const tx=drag?Math.max(cx-travel()*1.12,Math.min(cx+travel()*1.12,drag.x)):homeX();
+  const ty=drag?cy+(drag.y-cy)*.22:cy;
+  const K=drag?260:92,C=drag?22:10.5,ox=knob.vx;
+  knob.vx+=((tx-knob.x)*K-knob.vx*C)*dt;knob.vy+=((ty-knob.y)*K-knob.vy*C)*dt;
+  knob.x+=knob.vx*dt;knob.y+=knob.vy*dt;
+  knob.press+=((drag?1:0)-knob.press)*(1-Math.exp(-dt*14));
+  const acc=(knob.vx-ox)/S;
+  knob.mv[0]-=acc*.10;knob.mv[1]+=acc*.05;
+  for(let i=0;i<3;i++){const w=[130,260,420][i];knob.mv[i]+=(-knob.m[i]*w-knob.mv[i]*(3.4+i))*dt;knob.m[i]=Math.max(-.2,Math.min(.2,knob.m[i]+knob.mv[i]*dt))}
+  for(const f of tailBlobs){const a=1-Math.exp(-dt*f.k);f.x+=(knob.x-f.x)*a;f.y+=(knob.y-f.y)*a}
+  const sp=Math.abs(knob.vx)/S;
+  if(sp>.4)splat(knob.x+Math.sign(knob.vx)*S*.6,knob.y,S*.32,-Math.min(sp,9)*S*.0011);
+  for(const d of clear){
+    let hx=cx+d.hx*S+Math.sin(time*.5+d.hx*9)*S*.03,hy=cy+d.hy*S+Math.cos(time*.43+d.hy*7)*S*.03;
+    const mx=mouse.x-hx,my=mouse.y-hy,l=Math.hypot(mx,my);if(l<S*1.2){hx+=mx*.35*(1-l/(S*1.2));hy+=my*.35*(1-l/(S*1.2))}
+    d.vx+=((hx-d.x)*38-d.vx*4.2)*dt;d.vy+=((hy-d.y)*38-d.vy*4.2)*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;
+  }
+  for(const d of flung){const k=Math.exp(-dt*2.7);d.vx*=k;d.vy*=k;d.x+=d.vx*dt;d.y+=d.vy*dt;d.age+=dt}
+  if(!flood&&cur!==target){if(calm.matches)cur=target;else startFlood()}
+  if(flood){
+    flood.t+=dt;
+    if(flood.t>=END){cur=flood.to;flood=null;flung=[]}
+  }
+}
+
+/* ---------- ovládání ---------- */
+let moved=false,skipClick=false;
+btn.addEventListener('pointerdown',e=>{
+  if(e.button)return;moved=false;skipClick=false;
+  if(Math.hypot(e.clientX-knob.x,e.clientY-knob.y)<S){drag={x:knob.x,y:knob.y,dx:knob.x-e.clientX,dy:knob.y-e.clientY,sx:e.clientX};btn.setPointerCapture(e.pointerId)}
+  splat(e.clientX,e.clientY,S*.22,-S*.05);
+});
+btn.addEventListener('pointermove',e=>{if(drag){drag.x=e.clientX+drag.dx;drag.y=e.clientY+drag.dy;if(Math.abs(e.clientX-drag.sx)>7)moved=true}});
+const drop=()=>{if(!drag)return;const x=drag.x;drag=null;if(moved){skipClick=true;setTheme(x>cx)}};
+btn.addEventListener('pointerup',drop);
+btn.addEventListener('pointercancel',()=>{drag=null});
+btn.addEventListener('click',()=>{if(skipClick){skipClick=false;return}setTheme(!target)});
+btn.addEventListener('keydown',e=>{if(e.key==='ArrowRight')setTheme(1);if(e.key==='ArrowLeft')setTheme(0)});
+addEventListener('pointermove',e=>{
+  const v=Math.min(Math.hypot(e.clientX-mouse.x,e.clientY-mouse.y),60);
+  mouse.x=e.clientX;mouse.y=e.clientY;
+  if(!calm.matches)splat(e.clientX,e.clientY,S*.12,-v*S*.0007);
+});
+
+/* ---------- smyčka ---------- */
+let time=0,last=0,acc=0,slow=0,drip=2;
+const ease=x=>1-(1-x)**1.7;
+function frame(now){
+  requestAnimationFrame(frame);
+  const raw=(now-last)/1000;last=now;
+  const dt=Math.min(raw,.05);
+  if(raw<.2){slow=raw>.024?slow+1:Math.max(0,slow-2);if(slow>45&&quality>.6){quality*=.8;slow=0;resize()}}
+  step(dt);
+}
+function step(dt){
+  const still=calm.matches;
+  if(!still)time+=dt;
+  drip-=dt;if(drip<0&&!still){drip=1.6+Math.random()*2.4;splat(cx+(Math.random()-.5)*S*4.2,cy+(Math.random()-.5)*S*1.1,S*.1,-S*.05)}
+  for(let i=0;i<4;i++)physics(dt/4,time);
+  const ft=flood?flood.t:0,go=flood?ease(Math.min(ft/FLOW,1)):0;
+  const amp=flood?Math.min(go*flood.max*.55,S*1.25):0;
+  const R=flood?go*(flood.max+S*2.2):0;
+  const fade=flood?1-Math.min(Math.max((ft-FLOW*.62)/(END-FLOW*.62),0),1)**1.5:0;
+  acc=Math.min(acc+dt*120,5);
+  const fl=flood&&ft<FLOW?S*.0062:0;
+  while(acc>=1){
+    acc--;
+    const now=splats.splice(0,8),a=new Float32Array(32);now.forEach((s,i)=>a.set(s,i*4));
+    draw(P.sim,simB.f,gw,gh,{uSim:simA.t,uField:field.t,uSize:[W,Hh],uGrid:[gw,gh],uS:S,uFlood:fl,uTime:time,uSplat:a,uSplats:now.length});
+    [simA,simB]=[simB,simA];
+  }
+  const D=new Float32Array(96);let n=0;
+  for(const d of clear)D.set([d.x,d.y,d.r*S,0],4*n++);
+  if(flood)for(const d of flung)D.set([d.x,d.y,d.r*Math.min(1,d.age*6),1],4*n++);
+  const st=1+Math.min(Math.abs(knob.vx)/(S*34),.28),r0=S*.76*(1+.07*knob.press);
+  const K=[knob.x,knob.y,r0];for(const f of tailBlobs)K.push(f.x,f.y,f.r*S);
+  draw(P.field,field.f,cv.width,cv.height,{uSim:simA.t,uSize:[W,Hh],uGrid:[gw,gh],uScale:scale,uS:S,uTime:time,uR:R,uAmp:amp,uFade:fade,uSeed:seed,uPress:knob.press,
+    uC:[cx,cy],uO:flood?[flood.o.x,flood.o.y]:[0,0],uStretch:[st,1/st],uK:K,uMode:[...knob.m,0],uDrop:D,uDrops:n});
+  const fill=flood?Math.min(Math.max((ft-.45)/1.15,0),1):0;
+  draw(P.shade,null,cv.width,cv.height,{uField:field.t,uLight:pages[0],uDark:pages[1],uSize:[W,Hh],uScale:scale,uS:S,uTime:time,
+    uFrom:cur,uTo:flood?flood.to:cur,uKA:1-cur,uKB:cur,uFill:fill*fill*(3-2*fill),uFade:fade,uK0:[knob.x,knob.y,r0]});
+}
+resize(true);
+root.classList.add('gl');
+addEventListener('resize',()=>resize());
+document.fonts?.load('100px Anton','BíláČerná').then(paint,()=>{});
+document.fonts?.ready.then(paint);
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();root.classList.remove('gl')});
+cv.addEventListener('webglcontextrestored',()=>location.reload());
+window.liquidToggle={set:v=>setTheme(v==='dark'),step};
+requestAnimationFrame(t=>{last=t;frame(t)});
+}
+}
+</script>
+</body>
+</html>
